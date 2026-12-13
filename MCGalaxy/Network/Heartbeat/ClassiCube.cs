@@ -49,13 +49,68 @@ namespace MCGalaxy.Network
             Logger.Log(LogType.SystemActivity, "Finding " + hostUrl + " url..");
         }
 
+        // Optional OpenPort/public endpoint overrides. These files are read again for
+        // each heartbeat, so their values can be changed without rebuilding MCGalaxy.
+        const string PublicIPFile = "text/classicube-public-ip.txt";
+        const string PublicPortFile = "text/classicube-public-port.txt";
+        static bool warnedInvalidPublicIP, warnedInvalidPublicPort;
+
+        static string ReadOverrideFile(string path) {
+            try {
+                if (!File.Exists(path)) return null;
+                string[] lines = File.ReadAllLines(path);
+                foreach (string line in lines) {
+                    string value = line.Trim();
+                    if (value.Length == 0 || value.StartsWith("#")) continue;
+                    return value;
+                }
+            } catch (Exception ex) {
+                Logger.LogError("Error reading heartbeat override file " + path, ex);
+            }
+            return null;
+        }
+
+        static string GetPublicIPOverride() {
+            string value = ReadOverrideFile(PublicIPFile);
+            if (String.IsNullOrEmpty(value)) return null;
+
+            IPAddress address;
+            if (!IPAddress.TryParse(value, out address) ||
+                address.AddressFamily != AddressFamily.InterNetwork) {
+                if (!warnedInvalidPublicIP) {
+                    Logger.Log(LogType.Warning, "Invalid IPv4 address in " + PublicIPFile + "; ignoring public IP override.");
+                    warnedInvalidPublicIP = true;
+                }
+                return null;
+            }
+            return address.ToString();
+        }
+
+        static int GetPublicPortOverride() {
+            string value = ReadOverrideFile(PublicPortFile);
+            if (String.IsNullOrEmpty(value)) return 0;
+
+            int port;
+            if (!Int32.TryParse(value, out port) || port < 1 || port > 65535) {
+                if (!warnedInvalidPublicPort) {
+                    Logger.Log(LogType.Warning, "Invalid port in " + PublicPortFile + "; using the configured MCGalaxy port.");
+                    warnedInvalidPublicPort = true;
+                }
+                return 0;
+            }
+            return port;
+        }
+
         protected override string GetHeartbeatData()  {
             string name = Server.Config.Name;
             OnSendingHeartbeatEvent.Call(this, ref name);
             name = Colors.StripUsed(name);
-            
-            return
-                "&port="     + Server.Config.Port +
+
+            int publicPort = GetPublicPortOverride();
+            if (publicPort == 0) publicPort = Server.Config.Port;
+
+            string data =
+                "&port="     + publicPort +
                 "&max="      + Server.Config.MaxPlayers +
                 "&name="     + Uri.EscapeDataString(name) +
                 "&public="   + Server.Config.Public +
@@ -64,6 +119,14 @@ namespace MCGalaxy.Network
                 "&users="    + PlayerInfo.NonHiddenUniqueIPCount() +
                 "&software=" + Uri.EscapeDataString(Server.SoftwareNameVersioned) +
                 "&web="      + Server.Config.WebClient;
+
+            // EXPERIMENTAL: ClassiCube's documented heartbeat API does not list an
+            // "ip" parameter. The server may ignore this, but it is sent when configured.
+            string publicIP = GetPublicIPOverride();
+            if (!String.IsNullOrEmpty(publicIP)) {
+                data += "&ip=" + Uri.EscapeDataString(publicIP);
+            }
+            return data;
         }
         
         protected override void OnRequest(HttpWebRequest request) {
