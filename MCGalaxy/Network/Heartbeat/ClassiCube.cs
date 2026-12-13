@@ -54,6 +54,8 @@ namespace MCGalaxy.Network
         const string PublicIPFile = "text/classicube-public-ip.txt";
         const string PublicPortFile = "text/classicube-public-port.txt";
         static bool warnedInvalidPublicIP, warnedInvalidPublicPort;
+        // Log effective endpoints once when the first heartbeat is built after startup.
+        static bool loggedStartupEndpointDebug;
 
         static string ReadOverrideFile(string path) {
             try {
@@ -106,8 +108,29 @@ namespace MCGalaxy.Network
             OnSendingHeartbeatEvent.Call(this, ref name);
             name = Colors.StripUsed(name);
 
-            int publicPort = GetPublicPortOverride();
-            if (publicPort == 0) publicPort = Server.Config.Port;
+            int publicPortOverride = GetPublicPortOverride();
+            int publicPort = publicPortOverride == 0 ? Server.Config.Port : publicPortOverride;
+            string publicIP = GetPublicIPOverride();
+
+            if (!loggedStartupEndpointDebug) {
+                string ipDescription = String.IsNullOrEmpty(publicIP)
+                    ? "<not set; ClassiCube uses the heartbeat connection's source IP>"
+                    : publicIP;
+                string portSource = publicPortOverride == 0
+                    ? " (from MCGalaxy's configured local port)"
+                    : " (from " + PublicPortFile + ")";
+
+                Logger.Log(LogType.SystemActivity,
+                    "Heartbeat debug: local listener bind = " +
+                    Server.Config.ListenIP + ":" + Server.Config.Port);
+                Logger.Log(LogType.SystemActivity,
+                    "Heartbeat debug: custom public IP loaded = " + ipDescription);
+                Logger.Log(LogType.SystemActivity,
+                    "Heartbeat debug: heartbeat port sent = " + publicPort + portSource);
+                Logger.Log(LogType.SystemActivity,
+                    "Heartbeat debug: IP file = " + PublicIPFile);
+                loggedStartupEndpointDebug = true;
+            }
 
             string data =
                 "&port="     + publicPort +
@@ -122,7 +145,6 @@ namespace MCGalaxy.Network
 
             // EXPERIMENTAL: ClassiCube's documented heartbeat API does not list an
             // "ip" parameter. The server may ignore this, but it is sent when configured.
-            string publicIP = GetPublicIPOverride();
             if (!String.IsNullOrEmpty(publicIP)) {
                 data += "&ip=" + Uri.EscapeDataString(publicIP);
             }
